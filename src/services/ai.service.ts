@@ -1,6 +1,30 @@
 import { searchSimilarKnowledge } from './embedding.service';
 
+export interface ChatHistoryItem {
+  role: string;
+  content: string;
+}
+
 const ipRequestCounts: Map<string, { count: number; resetTime: number }> = new Map();
+
+let aiQueryStats = {
+  date: new Date().toISOString().slice(0, 10),
+  count: 0,
+};
+
+function recordAiQuery(): void {
+  const today = new Date().toISOString().slice(0, 10);
+  if (aiQueryStats.date !== today) {
+    aiQueryStats = { date: today, count: 1 };
+  } else {
+    aiQueryStats.count += 1;
+  }
+}
+
+export function getTodayAiQueryCount(): number {
+  const today = new Date().toISOString().slice(0, 10);
+  return aiQueryStats.date === today ? aiQueryStats.count : 0;
+}
 
 /**
  * Retrieve Gemini API Key dynamically from environment variables
@@ -18,6 +42,14 @@ export const checkRateLimit = (ip: string): boolean => {
   const limitWindow = 10 * 60 * 1000; // 10 minutes
   const maxRequests = 30;
 
+  if (ipRequestCounts.size > 1000) {
+    for (const [key, entry] of ipRequestCounts.entries()) {
+      if (now > entry.resetTime) {
+        ipRequestCounts.delete(key);
+      }
+    }
+  }
+
   const current = ipRequestCounts.get(ip);
   if (!current || now > current.resetTime) {
     ipRequestCounts.set(ip, { count: 1, resetTime: now + limitWindow });
@@ -33,12 +65,60 @@ export const checkRateLimit = (ip: string): boolean => {
 };
 
 /**
+ * Builds valid alternating user/model Gemini contents from recent chat history + RAG context.
+ */
+function buildGeminiContents(
+  history: ChatHistoryItem[] | undefined,
+  contextSnippet: string,
+  cleanMessage: string
+): Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> {
+  const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+
+  if (Array.isArray(history) && history.length > 0) {
+    const recent = history.slice(-6);
+    for (const item of recent) {
+      if (!item || typeof item.content !== 'string') continue;
+      const text = item.content.trim().slice(0, 1000);
+      if (!text) continue;
+
+      const geminiRole: 'user' | 'model' = item.role === 'user' ? 'user' : 'model';
+
+      // Gemini conversation must begin with a user turn
+      if (contents.length === 0 && geminiRole !== 'user') continue;
+
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === geminiRole) {
+        prev.parts[0].text = `${prev.parts[0].text}\n\n${text}`;
+      } else {
+        contents.push({ role: geminiRole, parts: [{ text }] });
+      }
+    }
+
+    // Ensure the final turn we append ('user') alternates after a 'model' turn
+    if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
+      contents.pop();
+    }
+  }
+
+  contents.push({
+    role: 'user',
+    parts: [
+      {
+        text: `[DOKUMEN RESMI DESA MANTIKOLE]:\n${contextSnippet || 'Desa Mantikole, Kec. Dolo Barat, Kab. Sigi, Sulawesi Tengah.'}\n\n[PERTANYAAN WARGA/PENGUNJUNG]:\n${cleanMessage}`,
+      },
+    ],
+  });
+
+  return contents;
+}
+
+/**
  * Enterprise Semantic RAG Chat Assistant:
- * 1. Embeds user question & retrieves Top-4 relevant knowledge chunks from Neon pgvector
- * 2. Injects retrieved context into Google Gemini LLM
+ * 1. Embeds user question & retrieves top relevant knowledge chunks from Neon pgvector
+ * 2. Injects retrieved context + recent conversation history into Google Gemini LLM
  * 3. Falls back gracefully to direct deterministic synthesis if LLM key is unconfigured or offline
  */
-export async function processAiChat(message: string, clientIp: string) {
+export async function processAiChat(message: string, clientIp: string, history?: ChatHistoryItem[]) {
   if (!message || typeof message !== 'string') {
     throw { status: 400, message: 'Pesan pertanyaan wajib diisi.' };
   }
@@ -49,6 +129,8 @@ export async function processAiChat(message: string, clientIp: string) {
       message: 'Batas penggunaan pesan AI tercapai. Silakan coba lagi beberapa saat lagi (maksimal 30 pesan / 10 menit).',
     };
   }
+
+  recordAiQuery();
 
   const cleanMessage = message.trim();
   const lowerMsg = cleanMessage.toLowerCase();
@@ -68,9 +150,10 @@ export async function processAiChat(message: string, clientIp: string) {
     };
   }
 
-  // 1. Semantic Retrieval: Top-4 relevant chunks from Neon pgvector
+  // 1. Semantic Retrieval: Top-8 candidates from Neon pgvector (top 4 always + high-similarity 5-8)
   console.log('🔍 [AI Engine] Melakukan Semantic Search di Neon pgvector...');
-  const relevantChunks = await searchSimilarKnowledge(cleanMessage, 4);
+  const rawChunks = await searchSimilarKnowledge(cleanMessage, 8);
+  const relevantChunks = rawChunks.filter((c, idx) => idx < 4 || c.similarity > 0.35);
   const sources = Array.from(new Set(relevantChunks.map((c) => c.title)));
 
   if (relevantChunks.length > 0) {
@@ -95,6 +178,9 @@ export async function processAiChat(message: string, clientIp: string) {
     const maskedKey = apiKey.slice(0, 6) + '...' + apiKey.slice(-4);
     console.log(`🔑 [AI Engine] Menggunakan Gemini API Key: ${maskedKey} | Model: ${modelName}`);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
+
     try {
       const systemInstruction = `Anda adalah "Mantikole AI", asisten digital cerdas, sopan, dan ramah resmi dari Pemerintah Desa Mantikole, Kecamatan Dolo Barat, Kabupaten Sigi, Sulawesi Tengah.
 
@@ -108,34 +194,50 @@ PANDUAN MENJAWAB:
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
       console.log(`🚀 [AI Engine] Mengirim prompt ke Google Gemini API...`);
 
+      const generationConfig: Record<string, any> = {
+        temperature: 0.3,
+        maxOutputTokens: 2048,
+      };
+      if (modelName.includes('2.5')) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  text: `${systemInstruction}\n\n[DOKUMEN RESMI DESA MANTIKOLE]:\n${contextSnippet || 'Desa Mantikole, Kec. Dolo Barat, Kab. Sigi, Sulawesi Tengah.'}\n\n[PERTANYAAN WARGA/PENGUNJUNG]:\n${cleanMessage}`,
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.3,
-            maxOutputTokens: 600,
+          system_instruction: {
+            parts: [{ text: systemInstruction }],
           },
+          contents: buildGeminiContents(history, contextSnippet, cleanMessage),
+          generationConfig,
         }),
       });
 
       if (response.ok) {
         const json = await response.json();
-        const generatedText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (generatedText) {
-          console.log(`✅ [AI Engine] Sukses mendapatkan respon dari Google Gemini (${generatedText.length} karakter).`);
+        const candidate = json?.candidates?.[0];
+        const finishReason = candidate?.finishReason;
+        const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+        const generatedText = parts
+          .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+          .map((p: any) => p.text)
+          .join('')
+          .trim();
+
+        if (finishReason === 'MAX_TOKENS' || finishReason === 'SAFETY') {
+          console.warn(
+            `⚠️ [AI Engine Warning] Gemini finishReason=${finishReason}, parts=${parts.length}, chars=${generatedText.length}`
+          );
+        }
+
+        if (generatedText.length > 0) {
+          console.log(
+            `✅ [AI Engine] Sukses respon Gemini (${generatedText.length} karakter, ${parts.length} parts, finishReason=${finishReason || 'UNKNOWN'}).`
+          );
           return {
-            reply: generatedText.trim(),
+            reply: generatedText,
             sources: sources.length > 0 ? sources : ['Basis Pengetahuan Resmi Desa Mantikole'],
           };
         }
@@ -145,6 +247,8 @@ PANDUAN MENJAWAB:
       }
     } catch (err: any) {
       console.error('❌ [AI Engine Error] Gagal memanggil Google Gemini LLM:', err.message || err);
+    } finally {
+      clearTimeout(timeoutId);
     }
   } else {
     console.log('ℹ️ [AI Engine] GEMINI_API_KEY tidak ditemukan/kosong. Berjalan dalam mode Deterministic Synthesis.');

@@ -1,5 +1,6 @@
 import { pool } from '../config/db';
 import { appCache } from '../utils/cache';
+import { generateUniqueSlug } from '../utils/slug';
 import { syncKnowledgeVector, deleteKnowledgeVector } from './embedding.service';
 
 export interface FetchArticlesQuery {
@@ -97,14 +98,11 @@ export async function fetchArticleDetail(idOrSlug: string) {
 export async function createArticle(data: any, author: { id?: string; username?: string }) {
   const { title, content, summary, category, featured_image_url, is_published } = data;
 
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)+/g, '');
+  const slug = await generateUniqueSlug('articles', title);
 
   const computedSummary = summary || content.slice(0, 150) + '...';
   const image = featured_image_url || 'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1200&q=80';
-  const authorId = author.id || '00000000-0000-0000-0000-000000000001';
+  const authorId = author.id || null;
   const published = is_published !== undefined ? is_published : true;
 
   const result = await pool.query(

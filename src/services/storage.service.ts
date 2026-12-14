@@ -25,18 +25,21 @@ const s3Client = isS3Configured
     })
   : null;
 
+const ALLOWED_FOLDERS = new Set(['cms', 'articles', 'staff', 'wisata', 'media']);
+
 export async function uploadMediaFile(
   fileBuffer: Buffer,
   originalFilename: string,
   mimeType: string,
   folder: string = 'media'
 ): Promise<{ url: string; key: string }> {
+  const safeFolder = ALLOWED_FOLDERS.has(folder) ? folder : 'cms';
   const sanitizedExt = path.extname(originalFilename) || '.jpg';
   const cleanBase = path
     .basename(originalFilename, sanitizedExt)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-');
-  const key = `${folder}/${Date.now()}-${cleanBase}${sanitizedExt}`;
+  const key = `${safeFolder}/${Date.now()}-${cleanBase}${sanitizedExt}`;
 
   if (s3Client && isS3Configured) {
     try {
@@ -60,7 +63,7 @@ export async function uploadMediaFile(
   }
 
   // Fallback to local storage if S3 is not available
-  const uploadDir = path.join(process.cwd(), 'public/uploads', folder);
+  const uploadDir = path.join(process.cwd(), 'public/uploads', safeFolder);
   if (!fs.existsSync(uploadDir)) {
     fs.mkdirSync(uploadDir, { recursive: true });
   }
@@ -68,6 +71,6 @@ export async function uploadMediaFile(
   const filePath = path.join(uploadDir, `${Date.now()}-${cleanBase}${sanitizedExt}`);
   fs.writeFileSync(filePath, fileBuffer);
 
-  const localUrl = `/uploads/${folder}/${path.basename(filePath)}`;
+  const localUrl = `/uploads/${safeFolder}/${path.basename(filePath)}`;
   return { url: localUrl, key };
 }

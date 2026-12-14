@@ -1,12 +1,14 @@
 import { Router } from 'express';
 import { handleGetFaqs, handleCreateFaq, handleUpdateFaq, handleDeleteFaq } from '../controllers/faq.controller';
-import { authenticateToken } from '../middleware/auth.middleware';
+import { requireAuth } from '../middlewares/auth.middleware';
+import { validateBody } from '../middlewares/validate.middleware';
+import { createFaqSchema, updateFaqSchema } from '../validations/faq.schema';
 
 const router = Router();
 
 router.get('/', handleGetFaqs);
-router.post('/', authenticateToken, handleCreateFaq);
-router.put('/:id', authenticateToken, handleUpdateFaq);
-router.delete('/:id', authenticateToken, handleDeleteFaq);
+router.post('/', requireAuth, validateBody(createFaqSchema), handleCreateFaq);
+router.put('/:id', requireAuth, validateBody(updateFaqSchema), handleUpdateFaq);
+router.delete('/:id', requireAuth, handleDeleteFaq);
 
 export default router;

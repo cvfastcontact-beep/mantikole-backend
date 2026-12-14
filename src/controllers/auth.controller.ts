@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { loginUser } from '../services/auth.service';
-import { AuthRequest } from '../middleware/auth.middleware';
+import { AuthenticatedRequest } from '../middlewares/auth.middleware';
 
 export async function handleLogin(req: Request, res: Response) {
   try {
@@ -19,7 +19,7 @@ export async function handleLogin(req: Request, res: Response) {
   }
 }
 
-export function handleGetMe(req: AuthRequest, res: Response) {
+export function handleGetMe(req: AuthenticatedRequest, res: Response) {
   return res.json({
     success: true,
     user: req.user,

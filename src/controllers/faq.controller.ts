@@ -55,7 +55,10 @@ export async function handleDeleteFaq(req: Request, res: Response) {
       success: true,
       message: 'FAQ berhasil dihapus.',
     });
-  } catch (error) {
+  } catch (error: any) {
+    if (error.status) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Delete FAQ error:', error);
     return res.status(500).json({ success: false, message: 'Gagal menghapus FAQ.' });
   }

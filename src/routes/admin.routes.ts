@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { handleGetDashboardStats } from '../controllers/admin.controller';
-import { authenticateToken } from '../middleware/auth.middleware';
+import { requireAuth } from '../middlewares/auth.middleware';
 
 const router = Router();
 
-router.get('/dashboard-stats', authenticateToken, handleGetDashboardStats);
+router.get('/dashboard-stats', requireAuth, handleGetDashboardStats);
 
 export default router;

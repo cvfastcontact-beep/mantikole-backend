@@ -2,9 +2,17 @@ import { Request, Response } from 'express';
 import { processAiChat } from '../services/ai.service';
 
 export async function handleAiChat(req: Request, res: Response) {
-  const clientIp = req.ip || req.socket.remoteAddress || '127.0.0.1';
+  const forwarded = req.headers['x-forwarded-for'];
+  const forwardedIp =
+    typeof forwarded === 'string'
+      ? forwarded.split(',')[0].trim()
+      : Array.isArray(forwarded)
+      ? forwarded[0]
+      : undefined;
+  const clientIp = forwardedIp || req.ip || req.socket.remoteAddress || '127.0.0.1';
+
   try {
-    const result = await processAiChat(req.body.message, clientIp);
+    const result = await processAiChat(req.body.message, clientIp, req.body.history);
     return res.json({
       success: true,
       ...result,

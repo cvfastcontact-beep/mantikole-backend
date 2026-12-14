@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { pool } from '../config/db';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'mantikole_secret_key_2026';
+const getJwtSecret = (): string => process.env.JWT_SECRET || 'mantikole_secret_key_2026';
 
 export async function loginUser(username: string, password: string) {
   if (!username || !password) {
@@ -24,7 +24,7 @@ export async function loginUser(username: string, password: string) {
 
   const token = jwt.sign(
     { id: user.id, username: user.username, role: user.role, name: user.full_name },
-    JWT_SECRET,
+    getJwtSecret(),
     { expiresIn: '24h' }
   );
 

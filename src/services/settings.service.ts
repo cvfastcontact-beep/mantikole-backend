@@ -1,5 +1,6 @@
 import { pool } from '../config/db';
 import { appCache } from '../utils/cache';
+import { syncSiteSettingsVector } from './embedding.service';
 
 const CACHE_KEY = 'site_settings:all';
 
@@ -34,5 +35,7 @@ export async function updateSiteSettings(newSettings: Record<string, any>) {
   }
 
   appCache.del(CACHE_KEY);
-  return await fetchSiteSettings();
+  const updated = await fetchSiteSettings();
+  syncSiteSettingsVector(updated).catch(() => null);
+  return updated;
 }

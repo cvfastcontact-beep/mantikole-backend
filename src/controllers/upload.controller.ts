@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { uploadMediaFile } from '../services/storage.service';
 
+const ALLOWED_FOLDERS = new Set(['cms', 'articles', 'staff', 'wisata', 'media']);
+
 export async function handleUploadMedia(req: Request, res: Response) {
   try {
     const file = (req as any).file;
@@ -8,7 +10,8 @@ export async function handleUploadMedia(req: Request, res: Response) {
       return res.status(400).json({ success: false, message: 'Tidak ada berkas file yang diunggah.' });
     }
 
-    const folder = (req.body.folder as string) || 'cms';
+    const rawFolder = typeof req.body.folder === 'string' ? req.body.folder.trim().toLowerCase() : 'cms';
+    const folder = ALLOWED_FOLDERS.has(rawFolder) ? rawFolder : 'cms';
     const result = await uploadMediaFile(file.buffer, file.originalname, file.mimetype, folder);
 
     return res.status(201).json({

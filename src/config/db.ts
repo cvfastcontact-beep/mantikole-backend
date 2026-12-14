@@ -13,3 +13,7 @@ export const pool = new Pool({
   connectionString: connectionString || 'postgresql://localhost:5432/mantikole_db',
   ssl: { rejectUnauthorized: false },
 });
+
+pool.on('error', (err) => {
+  console.error('[PostgreSQL Pool Idle Client Error]:', err.message);
+});

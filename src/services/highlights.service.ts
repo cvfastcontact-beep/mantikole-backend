@@ -1,5 +1,6 @@
 import { pool } from '../config/db';
 import { appCache } from '../utils/cache';
+import { generateUniqueSlug } from '../utils/slug';
 import { syncKnowledgeVector, deleteKnowledgeVector } from './embedding.service';
 
 export async function fetchHighlights(type?: string, search?: string) {
@@ -55,10 +56,7 @@ export async function createHighlight(data: any) {
     throw { status: 400, message: 'Judul, jenis (type), deskripsi singkat, dan deskripsi lengkap wajib diisi.' };
   }
 
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)+/g, '');
+  const slug = await generateUniqueSlug('village_highlights', title);
 
   const loc = location_details || 'Desa Mantikole, Dolo Barat, Sigi';
   const lat = latitude || -1.0745;

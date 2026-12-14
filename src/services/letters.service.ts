@@ -28,30 +28,47 @@ export async function createLetterRequest(data: any) {
     };
   }
 
-  const ticket_number = generateTicketNumber();
   const admin_notes = 'Pengajuan surat baru. Menunggu proses verifikasi berkas oleh perangkat desa.';
   const attachments = attachment_urls || [];
 
-  const result = await pool.query(
-    `INSERT INTO letter_requests 
-     (ticket_number, applicant_nik, applicant_name, applicant_phone, applicant_address, letter_type_code, attachment_urls, status, admin_notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-    [ticket_number, applicant_nik, applicant_name, applicant_phone, applicant_address, letter_type_code, attachments, 'PENDING', admin_notes]
-  );
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const ticket_number = generateTicketNumber();
+    try {
+      const result = await pool.query(
+        `INSERT INTO letter_requests 
+         (ticket_number, applicant_nik, applicant_name, applicant_phone, applicant_address, letter_type_code, attachment_urls, status, admin_notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        [ticket_number, applicant_nik, applicant_name, applicant_phone, applicant_address, letter_type_code, attachments, 'PENDING', admin_notes]
+      );
 
-  const row = result.rows[0];
-  return {
-    ticket_number: row.ticket_number,
-    status: row.status,
-    applicant_name: row.applicant_name,
-    letter_type_code: row.letter_type_code,
-    created_at: row.created_at,
-  };
+      const row = result.rows[0];
+      return {
+        ticket_number: row.ticket_number,
+        status: row.status,
+        applicant_name: row.applicant_name,
+        letter_type_code: row.letter_type_code,
+        created_at: row.created_at,
+      };
+    } catch (err: any) {
+      if (err?.code === '23505' && attempt < 2) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw { status: 500, message: 'Gagal menghasilkan nomor tiket unik. Silakan coba kembali.' };
 }
 
 export async function trackLetterByTicket(ticketNumber: string) {
   const cleanTicket = ticketNumber.trim().toUpperCase();
-  const result = await pool.query('SELECT * FROM letter_requests WHERE ticket_number = $1', [cleanTicket]);
+  const result = await pool.query(
+    `SELECT r.*, t.title as letter_type_name
+     FROM letter_requests r
+     LEFT JOIN letter_templates t ON r.letter_type_code = t.code
+     WHERE r.ticket_number = $1`,
+    [cleanTicket]
+  );
 
   if (result.rows.length === 0) {
     throw {
@@ -88,17 +105,13 @@ export async function fetchAdminLetterRequests(status?: string, search?: string)
   return result.rows;
 }
 
-export async function updateLetterRequestStatus(id: string, status: string, adminNotes?: string) {
-  const validStatuses = ['PENDING', 'PROCESSED', 'COMPLETED', 'REJECTED'];
-  if (!validStatuses.includes(status)) {
-    throw { status: 400, message: 'Status tidak valid.' };
-  }
-
+export async function fetchAdminLetterRequestById(id: string) {
   const result = await pool.query(
-    `UPDATE letter_requests 
-     SET status = $1, admin_notes = COALESCE($2, admin_notes), updated_at = CURRENT_TIMESTAMP 
-     WHERE id::text = $3 RETURNING *`,
-    [status, adminNotes, id]
+    `SELECT r.*, t.title as letter_type_name
+     FROM letter_requests r
+     LEFT JOIN letter_templates t ON r.letter_type_code = t.code
+     WHERE r.id::text = $1`,
+    [id]
   );
 
   if (result.rows.length === 0) {
@@ -106,4 +119,33 @@ export async function updateLetterRequestStatus(id: string, status: string, admi
   }
 
   return result.rows[0];
+}
+
+export async function updateLetterRequestStatus(id: string, status: string, adminNotes?: string) {
+  const validStatuses = ['PENDING', 'PROCESSED', 'COMPLETED', 'REJECTED'];
+  if (!validStatuses.includes(status)) {
+    throw { status: 400, message: 'Status tidak valid.' };
+  }
+
+  const normalizedNotes = adminNotes !== undefined ? adminNotes : null;
+
+  const result = await pool.query(
+    `UPDATE letter_requests 
+     SET status = $1, admin_notes = COALESCE($2, admin_notes), updated_at = CURRENT_TIMESTAMP 
+     WHERE id::text = $3 RETURNING *`,
+    [status, normalizedNotes, id]
+  );
+
+  if (result.rows.length === 0) {
+    throw { status: 404, message: 'Data permohonan surat tidak ditemukan.' };
+  }
+
+  return result.rows[0];
+}
+
+export async function deleteLetterRequest(id: string) {
+  const result = await pool.query('DELETE FROM letter_requests WHERE id::text = $1', [id]);
+  if (result.rowCount === 0) {
+    throw { status: 404, message: 'Data permohonan surat tidak ditemukan.' };
+  }
 }

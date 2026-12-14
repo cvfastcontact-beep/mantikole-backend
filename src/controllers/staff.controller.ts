@@ -55,7 +55,10 @@ export async function handleDeleteStaff(req: Request, res: Response) {
       success: true,
       message: 'Perangkat desa berhasil dihapus.',
     });
-  } catch (error) {
+  } catch (error: any) {
+    if (error.status) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     console.error('Delete staff error:', error);
     return res.status(500).json({ success: false, message: 'Gagal menghapus perangkat desa.' });
   }

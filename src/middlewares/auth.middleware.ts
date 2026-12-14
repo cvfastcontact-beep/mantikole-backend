@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'mantikole_secret_key_2026';
+const getJwtSecret = (): string => process.env.JWT_SECRET || 'mantikole_secret_key_2026';
 
 export interface AuthenticatedRequest extends Request {
   user?: {
@@ -24,7 +24,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const token = authHeader.split(' ')[1];
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as any;
+    const decoded = jwt.verify(token, getJwtSecret()) as any;
     (req as AuthenticatedRequest).user = decoded;
     next();
   } catch (err) {

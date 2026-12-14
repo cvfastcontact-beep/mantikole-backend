@@ -1,6 +1,6 @@
+import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import path from 'path';
 
 import authRoutes from './routes/auth.routes';
@@ -15,9 +15,8 @@ import faqRoutes from './routes/faq.routes';
 import uploadRoutes from './routes/upload.routes';
 import { globalErrorHandler } from './middlewares/error.middleware';
 
-dotenv.config();
-
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5000;
 
 // Security Headers Middleware (Native Standard without extra bloat)

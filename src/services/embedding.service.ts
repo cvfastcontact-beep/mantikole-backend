@@ -24,11 +24,14 @@ export async function generateEmbedding(text: string): Promise<number[]> {
   const apiKey = getGeminiApiKey();
 
   if (apiKey) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${apiKey}`;
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           model: 'models/gemini-embedding-001',
           content: { parts: [{ text: cleanText }] },
@@ -47,6 +50,8 @@ export async function generateEmbedding(text: string): Promise<number[]> {
       }
     } catch (err) {
       console.warn('[Embedding Service Fallback Active]:', err);
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 
@@ -173,6 +178,38 @@ export async function searchSimilarKnowledge(
 }
 
 /**
+ * Sync site settings (demographics, contact info, office hours) into knowledge_vectors
+ */
+export async function syncSiteSettingsVector(settings: Record<string, any>): Promise<void> {
+  if (!settings || Object.keys(settings).length === 0) return;
+
+  const lines = [
+    settings.village_location_text ? `Lokasi Desa Mantikole: ${settings.village_location_text}` : '',
+    settings.office_hours ? `Jam Operasional Kantor Desa: ${settings.office_hours}` : '',
+    settings.contact_phone ? `Telepon / WhatsApp Kantor Desa: ${settings.contact_phone}` : '',
+    settings.contact_email ? `Email Resmi Kantor Desa: ${settings.contact_email}` : '',
+    settings.total_population !== undefined ? `Jumlah Penduduk: ${settings.total_population} jiwa` : '',
+    settings.total_families !== undefined ? `Jumlah Kepala Keluarga (KK): ${settings.total_families} KK` : '',
+    settings.total_area_km2 !== undefined ? `Luas Wilayah Desa: ${settings.total_area_km2} km2` : '',
+    settings.total_hamlets !== undefined ? `Jumlah Dusun: ${settings.total_hamlets} dusun` : '',
+    settings.cacao_production_tons !== undefined ? `Estimasi Panen Kakao: ${settings.cacao_production_tons} ton per tahun` : '',
+    settings.hotsprings_visitors_monthly !== undefined
+      ? `Rata-rata Pengunjung Wisata Air Panas: ${settings.hotsprings_visitors_monthly} orang per bulan`
+      : '',
+  ].filter(Boolean);
+
+  if (lines.length === 0) return;
+
+  await syncKnowledgeVector(
+    'setting',
+    'village-profile',
+    'Profil, Demografi & Kontak Resmi Desa Mantikole',
+    lines.join('\n'),
+    { updated_from: 'site_settings' }
+  );
+}
+
+/**
  * Full knowledge vector re-sync utility (Syncs all FAQs, Articles, Highlights, Staff & Village Profile)
  */
 export async function syncAllKnowledgeVectors(): Promise<{ totalIndexed: number }> {
@@ -204,6 +241,23 @@ export async function syncAllKnowledgeVectors(): Promise<{ totalIndexed: number 
     await syncKnowledgeVector(item.type, item.id, item.title, item.content);
     count++;
   }
+
+  // 1b. Site Settings & Demographics
+  try {
+    const settingsRes = await pool.query('SELECT key, value FROM site_settings');
+    const settingsObj: Record<string, any> = {};
+    settingsRes.rows.forEach((r) => {
+      try {
+        settingsObj[r.key] = JSON.parse(r.value);
+      } catch {
+        settingsObj[r.key] = r.value;
+      }
+    });
+    if (Object.keys(settingsObj).length > 0) {
+      await syncSiteSettingsVector(settingsObj);
+      count++;
+    }
+  } catch (e) {}
 
   // 2. FAQs
   try {

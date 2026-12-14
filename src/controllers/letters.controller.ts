@@ -4,7 +4,9 @@ import {
   createLetterRequest,
   trackLetterByTicket,
   fetchAdminLetterRequests,
+  fetchAdminLetterRequestById,
   updateLetterRequestStatus,
+  deleteLetterRequest,
 } from '../services/letters.service';
 
 export async function handleGetLetterTemplates(req: Request, res: Response) {
@@ -67,6 +69,22 @@ export async function handleGetAdminLetterRequests(req: Request, res: Response) 
   }
 }
 
+export async function handleGetAdminLetterRequestById(req: Request, res: Response) {
+  try {
+    const requestItem = await fetchAdminLetterRequestById(req.params.id);
+    return res.json({
+      success: true,
+      data: requestItem,
+    });
+  } catch (error: any) {
+    if (error.status) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    console.error('Fetch admin letter detail error:', error);
+    return res.status(500).json({ success: false, message: 'Gagal mengambil detail pengajuan surat.' });
+  }
+}
+
 export async function handleUpdateLetterStatus(req: Request, res: Response) {
   try {
     const { status, admin_notes } = req.body;
@@ -82,5 +100,21 @@ export async function handleUpdateLetterStatus(req: Request, res: Response) {
     }
     console.error('Update letter status error:', error);
     return res.status(500).json({ success: false, message: 'Gagal merubah status pengajuan.' });
+  }
+}
+
+export async function handleDeleteLetterRequest(req: Request, res: Response) {
+  try {
+    await deleteLetterRequest(req.params.id);
+    return res.json({
+      success: true,
+      message: 'Data permohonan surat berhasil dihapus.',
+    });
+  } catch (error: any) {
+    if (error.status) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    console.error('Delete letter request error:', error);
+    return res.status(500).json({ success: false, message: 'Gagal menghapus data permohonan surat.' });
   }
 }
